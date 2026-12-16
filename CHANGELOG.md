@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-16
+
+### Fixed
+
+- Resolve `google.protobuf.Field.Kind` and `google.protobuf.Field.Cardinality`
+  as nested enums from `google/protobuf/type.proto`. The incorrect top-level
+  spellings `google.protobuf.Kind` and `google.protobuf.Cardinality` no longer
+  resolve as builtins.
+- `pbtrim select` now reports files retained solely for public imports and
+  stops reporting a number as reserved when a surviving enum alias uses it.
+
+### Changed
+
+- Literal selectors look up the exact path in the namespace index. Wildcards
+  retain their existing matching behavior, including precedence when mixed
+  with literal rules.
+- CI shares one runner per OS across Rust 1.88, stable and the composite
+  action. A descriptor comparison against protoc 36.0 checks formatting
+  and pruning. Ordinary Cargo builds and tests still require no protoc.
+- Both lockfiles now use `rustc-hash` 2.1.4. The build script fixture runs
+  with its lockfile enforced.
+
+### Added
+
+- `pbpp::prune::kept_files` and `pbpp::prune::reserved_number` expose the
+  decisions used by the CLI preview without generating output text.
+
 ## [0.1.2] - 2026-11-02
 
 ### Changed

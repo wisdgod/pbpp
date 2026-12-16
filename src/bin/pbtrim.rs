@@ -396,23 +396,21 @@ fn print_report(
     rules: &pbpp::rules::RuleSet,
 ) -> io::Result<()> {
     let sema = pipeline.sema();
+    let kept = pbpp::prune::kept_files(pipeline.file_set(), sema, sel);
     for (fi, f) in pipeline.file_set().files.iter().enumerate() {
         let tops = &sema.file_top[fi];
-        let any_kept = tops.iter().any(|&t| subtree_kept(sema, sel, t));
-        if any_kept {
+        if tops.iter().any(|&t| sel.is_kept(t)) {
             writeln!(out, "file {}:", f.path)?;
             for &t in tops {
                 report_sym(out, sema, sel, rules, t, 1)?;
             }
+        } else if kept[fi] {
+            writeln!(out, "file {}: kept for public imports", f.path)?;
         } else {
             writeln!(out, "file {}: dropped entirely", f.path)?;
         }
     }
     Ok(())
-}
-
-fn subtree_kept(sema: &pbpp::Sema<'_>, sel: &pbpp::Selected, s: pbpp::SymId) -> bool {
-    sel.is_kept(s) || sema.children(s).iter().any(|&c| subtree_kept(sema, sel, c))
 }
 
 fn report_sym(
@@ -427,8 +425,7 @@ fn report_sym(
     let indent = "  ".repeat(depth);
 
     if sel.is_cascade_dropped(s) {
-        let reserved = sym
-            .number
+        let reserved = pbpp::prune::reserved_number(sema, sel, s)
             .map(|n| format!("; number {n} reserved"))
             .unwrap_or_default();
         return writeln!(
@@ -445,8 +442,7 @@ fn report_sym(
             // dropped subtree is reported once at its root.
             let parent_kept = sym.parent.is_some_and(|p| sel.mark(p) >= Mark::Required);
             if parent_kept && !sym.kind.is_def() {
-                let reserved = sym
-                    .number
+                let reserved = pbpp::prune::reserved_number(sema, sel, s)
                     .map(|n| format!("; number {n} reserved"))
                     .unwrap_or_default();
                 writeln!(
@@ -455,11 +451,6 @@ fn report_sym(
                     sym.kind.label(),
                     sema.fq(s)
                 )?;
-            } else if sym.kind.is_def() && subtree_kept(sema, sel, s) {
-                // Not kept itself but has kept descendants — recurse.
-                for &c in sema.children(s) {
-                    report_sym(out, sema, sel, rules, c, depth + 1)?;
-                }
             }
         }
         mark => {

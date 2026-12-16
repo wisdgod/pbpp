@@ -35,7 +35,7 @@ pub fn is_google_protobuf_path(path: &str) -> bool {
 }
 
 pub(crate) struct WktType {
-    /// Simple name under `google.protobuf.`.
+    /// Dotted path relative to `google.protobuf`. List parents before children.
     pub(crate) name: &'static str,
     pub(crate) file: &'static str,
     pub(crate) is_enum: bool,
@@ -73,8 +73,8 @@ pub(crate) const TYPES: &[WktType] = &[
     msg("Timestamp", "google/protobuf/timestamp.proto"),
     msg("Type", "google/protobuf/type.proto"),
     msg("Field", "google/protobuf/type.proto"),
-    en("Kind", "google/protobuf/type.proto"),
-    en("Cardinality", "google/protobuf/type.proto"),
+    en("Field.Kind", "google/protobuf/type.proto"),
+    en("Field.Cardinality", "google/protobuf/type.proto"),
     msg("Enum", "google/protobuf/type.proto"),
     msg("EnumValue", "google/protobuf/type.proto"),
     msg("Option", "google/protobuf/type.proto"),

@@ -7,14 +7,22 @@ used; nightly is only handy for extras like `-Zprint-type-sizes`.
 
 ## Checks
 
-Everything CI runs, runnable locally:
+Each OS job runs the MSRV and stable test suites on a single runner,
+then exercises the composite action. To reproduce the Rust checks and
+descriptor comparison locally, use stable as the default toolchain and
+install Rust 1.88, rustfmt, Clippy and protoc 36.0 with its standard
+includes. Only the descriptor comparison needs protoc.
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-cargo test --release          # boundary tests differ under optimization
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+cargo clippy --all-targets --locked -- -D warnings
+cargo +1.88 test --locked
+cargo +1.88 test --locked --release
+cargo +stable test --locked
+cargo +stable test --locked --release
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+cargo package --locked
+bash tests/protoc.sh
 ```
 
 ## Lint policy

@@ -267,20 +267,19 @@ impl<'a> Sema<'a> {
         self.segs(id).join(".")
     }
 
-    /// Looks a symbol up by dotted fully-qualified name. Cold path (tests,
-    /// tooling): scans the tree linearly instead of borrowing the index,
-    /// whose keys are tied to the source lifetime.
+    /// Looks a symbol up by dotted fully-qualified name.
     #[must_use]
     pub fn lookup_fq(&self, fq: &str) -> Option<SymId> {
+        self.lookup_segments(fq.split('.'))
+    }
+
+    pub(crate) fn lookup_segments<'s>(
+        &'s self,
+        segments: impl Iterator<Item = &'s str>,
+    ) -> Option<SymId> {
         let mut ns = NS_ROOT;
-        for seg in fq.split('.') {
-            ns = self
-                .ns_nodes
-                .iter()
-                .enumerate()
-                .skip(1) // the root itself is not addressable
-                .find(|(_, n)| n.parent == ns && n.name == seg)
-                .map(|(i, _)| NsId::from_index(i))?;
+        for seg in segments {
+            ns = *self.ns_index.get(&(ns, seg))?;
         }
         self.ns_nodes[ns.index()].sym
     }
@@ -424,12 +423,20 @@ impl<'s, 'a> Builder<'s, 'a> {
         let google = self.ns_intern(NS_ROOT, "google");
         let protobuf = self.ns_intern(google, "protobuf");
         for t in wkt::TYPES {
-            let ns = self.ns_intern(protobuf, t.name);
+            let mut ns = protobuf;
             let id = SymId::from_index(self.sema.symbols.len());
             let seg_start = self
                 .seg_mark()
                 .expect("builtin segments are far below the u32 range");
-            self.sema.seg_arena.extend(["google", "protobuf", t.name]);
+            self.sema.seg_arena.extend(["google", "protobuf"]);
+            let mut seg_len = 2;
+            for name in t.name.split('.') {
+                ns = self.ns_intern(ns, name);
+                self.sema.seg_arena.push(name);
+                seg_len += 1;
+            }
+            let parent_ns = self.sema.ns_nodes[ns.index()].parent;
+            let parent = self.sema.ns_nodes[parent_ns.index()].sym;
             self.sema.ns_nodes[ns.index()].sym = Some(id);
             self.sema.symbols.push(Symbol {
                 kind: if t.is_enum {
@@ -438,10 +445,10 @@ impl<'s, 'a> Builder<'s, 'a> {
                     SymKind::Message
                 },
                 seg_start,
-                seg_len: 3,
+                seg_len,
                 ns,
                 file: None,
-                parent: None,
+                parent,
                 name_span: Span::default(),
                 number: None,
                 wkt_path: Some(t.file),

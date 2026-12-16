@@ -390,3 +390,65 @@ fn usage_errors_exit_2() {
     assert_eq!(code(&out), 2);
     assert!(stderr(&out).contains("no input files"), "{}", stderr(&out));
 }
+
+#[test]
+fn select_agrees_with_prune_on_bridges_and_aliases() {
+    let s = Scratch::new("select-bridge-alias");
+    s.write(
+        "root/api.proto",
+        r#"syntax = "proto3"; import "bridge.proto"; message M { E e = 1; }"#,
+    );
+    s.write(
+        "root/bridge.proto",
+        r#"syntax = "proto3"; import public "types.proto";"#,
+    );
+    s.write(
+        "root/types.proto",
+        r#"syntax = "proto3"; enum E {
+        option allow_alias = true;
+        ZERO = 0; ONE = 1; ALIAS = 1; OLD = 2;
+    }"#,
+    );
+    let rules = s.write("rules.txt", "+ M\n- E.ALIAS\n- E.OLD\n");
+    let root = s.path("root");
+    let out = s.path("out");
+    let report = pbtrim(&[
+        "select".as_ref(),
+        "--rules".as_ref(),
+        &rules,
+        "--root".as_ref(),
+        &root,
+    ]);
+    let prune = pbtrim(&[
+        "prune".as_ref(),
+        "--rules".as_ref(),
+        &rules,
+        "--root".as_ref(),
+        &root,
+        "--out".as_ref(),
+        &out,
+    ]);
+    assert_eq!(code(&report), 0, "{}", stderr(&report));
+    assert_eq!(code(&prune), 0, "{}", stderr(&prune));
+    let text = stdout(&report);
+    assert!(
+        text.contains("file bridge.proto: kept for public imports"),
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|line| line.trim() == "drop enum value E.ALIAS"),
+        "{text}"
+    );
+    assert!(
+        text.contains("drop enum value E.OLD; number 2 reserved"),
+        "{text}"
+    );
+    assert!(out.join("bridge.proto").is_file());
+    let types = std::fs::read_to_string(out.join("types.proto")).unwrap();
+    assert!(
+        types.contains("ONE = 1;") && types.contains("reserved 2;"),
+        "{types}"
+    );
+    assert!(!types.contains("reserved 1"), "{types}");
+}

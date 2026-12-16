@@ -16,7 +16,7 @@ fn buildrs_fixture_compiles_and_runs() {
         return;
     }
     let out = std::process::Command::new(env!("CARGO"))
-        .args(["run", "--quiet"])
+        .args(["run", "--quiet", "--locked"])
         .current_dir(&dir)
         .output()
         .expect("cargo is runnable");
