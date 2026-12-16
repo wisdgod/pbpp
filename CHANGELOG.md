@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI shares one runner per OS across Rust 1.88, stable and the composite
   action. A descriptor comparison against protoc 36.0 checks formatting
   and pruning. Ordinary Cargo builds and tests still require no protoc.
-- Both lockfiles now use `rustc-hash` 2.1.4. The build script fixture runs
+- Both lockfiles now use `rustc-hash` 2.1.5. The build script fixture runs
   with its lockfile enforced.
 
 ### Added
