@@ -136,6 +136,25 @@ fn main() {
     time("  select", total, 20, || {
         pbpp::select(&set, &sema, &rules).unwrap()
     });
+    // Vary the number of literal selectors independently of parsing.
+    for n in [1, 10, 100, 1000] {
+        let mut exact = pbpp::RuleSet::new();
+        for i in 0..n {
+            exact
+                .keep(&format!("bench.p{}.M{}", i / 250, i % 250))
+                .unwrap();
+        }
+        time(&format!("exact {n}"), total, 5, || {
+            pbpp::select(&set, &sema, &exact).unwrap()
+        });
+    }
+    let mut globs = pbpp::RuleSet::new();
+    for i in 0..100 {
+        globs.keep(&format!("bench.*.M{i}")).unwrap();
+    }
+    time("glob 100", total, 5, || {
+        pbpp::select(&set, &sema, &globs).unwrap()
+    });
     let sel = pbpp::select(&set, &sema, &rules).unwrap();
     time("  prune", total, 20, || pbpp::prune(&set, &sema, &sel));
 }

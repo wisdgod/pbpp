@@ -19,7 +19,7 @@
 
 use crate::error::Error;
 use crate::fileset::FileSet;
-use crate::rules::{Polarity, Rule, RuleSet};
+use crate::rules::{PatSeg, Polarity, Rule, RuleSet};
 use crate::sema::{Sema, SymId, SymKind};
 use std::collections::VecDeque;
 
@@ -187,20 +187,35 @@ fn evaluate_rules(
     let mut direct: Vec<Option<(usize, Polarity)>> = vec![None; sema.sym_count()];
     let mut hits = vec![0usize; rules.rules.len()];
     let mut wkt_only = vec![false; rules.rules.len()];
-    for (sid, sym) in sema.syms() {
-        let segs = sema.segs(sid);
-        for (ri, rule) in rules.rules.iter().enumerate() {
-            if rule_matches(rule, sym.kind, segs) {
+    for (ri, rule) in rules.rules.iter().enumerate() {
+        let mut consider = |sid: SymId| {
+            let sym = sema.sym(sid);
+            if rule_matches(rule, sym.kind, sema.segs(sid)) {
                 // Keep rules address the input set only: builtins are never
                 // materialized, they are pulled in by reference. A keep
                 // matching only builtins is dead configuration, and it must
                 // not shadow an exclusion in the decision order.
                 if sym.file.is_none() && rule.polarity == Polarity::Keep {
                     wkt_only[ri] = true;
-                    continue;
+                    return;
                 }
                 hits[ri] += 1;
                 direct[sid.index()] = Some((ri, rule.polarity));
+            }
+        };
+        // An exact path has at most one candidate. Probe the namespace
+        // index without allocating a dotted string. Process both kinds of
+        // rule in source order so later matches always win.
+        if rule.pattern.iter().all(|s| matches!(s, PatSeg::Lit(_))) {
+            if let Some(sid) = sema.lookup_segments(rule.pattern.iter().map(|s| match s {
+                PatSeg::Lit(name) => name.as_str(),
+                _ => unreachable!(),
+            })) {
+                consider(sid);
+            }
+        } else {
+            for (sid, _) in sema.syms() {
+                consider(sid);
             }
         }
     }

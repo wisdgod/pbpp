@@ -267,20 +267,19 @@ impl<'a> Sema<'a> {
         self.segs(id).join(".")
     }
 
-    /// Looks a symbol up by dotted fully-qualified name. Cold path (tests,
-    /// tooling): scans the tree linearly instead of borrowing the index,
-    /// whose keys are tied to the source lifetime.
+    /// Looks a symbol up by dotted fully-qualified name.
     #[must_use]
     pub fn lookup_fq(&self, fq: &str) -> Option<SymId> {
+        self.lookup_segments(fq.split('.'))
+    }
+
+    pub(crate) fn lookup_segments<'s>(
+        &'s self,
+        segments: impl Iterator<Item = &'s str>,
+    ) -> Option<SymId> {
         let mut ns = NS_ROOT;
-        for seg in fq.split('.') {
-            ns = self
-                .ns_nodes
-                .iter()
-                .enumerate()
-                .skip(1) // the root itself is not addressable
-                .find(|(_, n)| n.parent == ns && n.name == seg)
-                .map(|(i, _)| NsId::from_index(i))?;
+        for seg in segments {
+            ns = *self.ns_index.get(&(ns, seg))?;
         }
         self.ns_nodes[ns.index()].sym
     }

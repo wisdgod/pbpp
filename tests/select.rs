@@ -776,3 +776,21 @@ message M {
         assert!(sema.lookup_fq(&format!("google.protobuf.{name}")).is_none());
     }
 }
+
+#[test]
+fn literal_and_glob_decisions_follow_source_order() {
+    let rules =
+        "+ pkg.* @message\n- pkg.A.name @field\n+ pkg.**.name\n- pkg.*.x\n+ pkg.B.x\n- pkg.C\n";
+    let (sema, sel) = run(&[("pkg.proto", BASE)], rules).unwrap();
+    for (path, index, expected) in [
+        ("pkg.A.name", 2, Mark::Explicit),
+        ("pkg.B.x", 4, Mark::Explicit),
+        ("pkg.C.y", 5, Mark::None),
+    ] {
+        let id = sema.lookup_fq(path).unwrap();
+        assert_eq!(sel.deciding_rule(id), Some(index), "{path}");
+        assert_eq!(sel.mark(id), expected, "{path}");
+    }
+    let err = run(&[("pkg.proto", BASE)], "+ pkg.A @field\n").unwrap_err();
+    assert!(err.contains("matches nothing"), "{err}");
+}
