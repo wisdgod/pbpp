@@ -424,12 +424,20 @@ impl<'s, 'a> Builder<'s, 'a> {
         let google = self.ns_intern(NS_ROOT, "google");
         let protobuf = self.ns_intern(google, "protobuf");
         for t in wkt::TYPES {
-            let ns = self.ns_intern(protobuf, t.name);
+            let mut ns = protobuf;
             let id = SymId::from_index(self.sema.symbols.len());
             let seg_start = self
                 .seg_mark()
                 .expect("builtin segments are far below the u32 range");
-            self.sema.seg_arena.extend(["google", "protobuf", t.name]);
+            self.sema.seg_arena.extend(["google", "protobuf"]);
+            let mut seg_len = 2;
+            for name in t.name.split('.') {
+                ns = self.ns_intern(ns, name);
+                self.sema.seg_arena.push(name);
+                seg_len += 1;
+            }
+            let parent_ns = self.sema.ns_nodes[ns.index()].parent;
+            let parent = self.sema.ns_nodes[parent_ns.index()].sym;
             self.sema.ns_nodes[ns.index()].sym = Some(id);
             self.sema.symbols.push(Symbol {
                 kind: if t.is_enum {
@@ -438,10 +446,10 @@ impl<'s, 'a> Builder<'s, 'a> {
                     SymKind::Message
                 },
                 seg_start,
-                seg_len: 3,
+                seg_len,
                 ns,
                 file: None,
-                parent: None,
+                parent,
                 name_span: Span::default(),
                 number: None,
                 wkt_path: Some(t.file),

@@ -749,3 +749,30 @@ fn no_package_file() {
     let (sema, sel) = run(&[("root.proto", src)], "+ Root\n").unwrap();
     assert_eq!(mark(&sema, &sel, "Root"), Mark::Explicit);
 }
+
+#[test]
+fn type_proto_enums_are_nested_under_field() {
+    let src = r#"
+syntax = "proto3";
+package pkg;
+import "google/protobuf/type.proto";
+message M {
+  google.protobuf.Field.Kind kind = 1;
+  .google.protobuf.Field.Cardinality cardinality = 2;
+}
+"#;
+    let (sema, sel) = run(
+        &[("m.proto", src)],
+        "+ pkg.M\n-! google.protobuf.Field.Kind\n",
+    )
+    .unwrap();
+    assert!(cascaded(&sema, &sel, "pkg.M.kind"));
+    assert_eq!(
+        mark(&sema, &sel, "google.protobuf.Field.Cardinality"),
+        Mark::Required
+    );
+    assert_eq!(mark(&sema, &sel, "google.protobuf.Field"), Mark::Container);
+    for name in ["Kind", "Cardinality"] {
+        assert!(sema.lookup_fq(&format!("google.protobuf.{name}")).is_none());
+    }
+}
