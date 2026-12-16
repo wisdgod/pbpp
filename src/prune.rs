@@ -11,8 +11,8 @@
 //! Cascade cleanup (all pure deletion):
 //! - a definition's leading comments go with it;
 //! - a oneof whose fields are all deleted goes entirely;
-//! - a file whose definitions are all deleted goes entirely, along with
-//!   `import` lines pointing at it;
+//! - a file with no surviving definitions is removed unless it carries a
+//!   needed public import;
 //! - imports that no longer provide any referenced symbol are deleted
 //!   (`import public` lines survive as long as their target file survives:
 //!   they are visibility statements for downstream consumers, not
@@ -29,7 +29,7 @@ use crate::cst::{
 };
 use crate::fileset::FileSet;
 use crate::select::Selected;
-use crate::sema::{FileId, Sema, SymId};
+use crate::sema::{FileId, Sema, SymId, SymKind};
 use crate::span::Span;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -66,24 +66,11 @@ enum Edit {
 /// layout; the design's formatter is the cleanup pass for deletion residue.
 #[must_use]
 pub fn prune(set: &FileSet<'_>, sema: &Sema<'_>, sel: &Selected) -> PruneOutput {
-    let has_kept_defs: Vec<bool> = (0..set.files.len())
-        .map(|fi| {
-            sema.file_top[fi]
-                .iter()
-                .any(|&t| subtree_kept(sema, sel, t))
-        })
-        .collect();
-
-    let needed = needed_providers(set, sema, sel);
-    // Built once; import decisions and the bridge fixpoint share it.
-    let path_to_idx: FxHashMap<&str, FileId> = set
-        .files
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (f.path.as_str(), FileId::from_index(i)))
-        .collect();
-    let kept_files = required_files(set, sema, &path_to_idx, &has_kept_defs, &needed);
-
+    let FilePlan {
+        kept_files,
+        needed,
+        path_to_idx,
+    } = plan_files(set, sema, sel);
     let mut out = PruneOutput {
         files: Vec::new(),
         dropped: Vec::new(),
@@ -95,6 +82,7 @@ pub fn prune(set: &FileSet<'_>, sema: &Sema<'_>, sel: &Selected) -> PruneOutput 
             continue;
         }
         let mut p = Pruner {
+            sema,
             sel,
             node_sym: &sema.node_sym[fi],
             cs: &f.cst.comments,
@@ -151,6 +139,43 @@ impl PruneOutput {
             });
             f.text = crate::format(&cst);
         }
+    }
+}
+
+/// Which files pruning will emit, in input order. Includes files retained
+/// solely to re-export a type via `import public`. Uses the same inputs as
+/// [`prune`] without materializing the output text.
+#[must_use]
+pub fn kept_files(set: &FileSet<'_>, sema: &Sema<'_>, sel: &Selected) -> Vec<bool> {
+    plan_files(set, sema, sel).kept_files
+}
+
+struct FilePlan<'s> {
+    kept_files: Vec<bool>,
+    needed: Vec<Needed<'static>>,
+    path_to_idx: FxHashMap<&'s str, FileId>,
+}
+
+fn plan_files<'s>(set: &'s FileSet<'_>, sema: &Sema<'_>, sel: &Selected) -> FilePlan<'s> {
+    // Selection marks ancestors of kept descendants as containers.
+    let has_kept_defs: Vec<bool> = (0..set.files.len())
+        .map(|fi| sema.file_top[fi].iter().any(|&t| sel.is_kept(t)))
+        .collect();
+
+    let needed = needed_providers(set, sema, sel);
+    // Built once; import decisions and the bridge fixpoint share it.
+    let path_to_idx: FxHashMap<&str, FileId> = set
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.path.as_str(), FileId::from_index(i)))
+        .collect();
+    let kept_files = required_files(set, sema, &path_to_idx, &has_kept_defs, &needed);
+
+    FilePlan {
+        kept_files,
+        needed,
+        path_to_idx,
     }
 }
 
@@ -234,8 +259,26 @@ fn required_files<'a>(
     required
 }
 
-fn subtree_kept(sema: &Sema<'_>, sel: &Selected, s: SymId) -> bool {
-    sel.is_kept(s) || sema.children(s).iter().any(|&c| subtree_kept(sema, sel, c))
+/// The number reserved by deleting this field or enum value, if any.
+/// A surviving alias keeps the number live. No reservation is emitted
+/// when the entire enclosing definition disappears.
+#[must_use]
+pub fn reserved_number(sema: &Sema<'_>, sel: &Selected, id: SymId) -> Option<i64> {
+    let sym = sema.sym(id);
+    let number = sym.number?;
+    let parent = sym.parent?;
+    if sel.is_kept(id) || !sel.is_kept(parent) {
+        return None;
+    }
+    if sym.kind == SymKind::EnumValue
+        && sema
+            .children(parent)
+            .iter()
+            .any(|&other| sema.sym(other).number == Some(number) && sel.is_kept(other))
+    {
+        return None;
+    }
+    Some(number)
 }
 
 /// Provider sets still referenced from kept symbols, per file:
@@ -300,6 +343,7 @@ fn import_survives(
 }
 
 struct Pruner<'r, 'a> {
+    sema: &'r Sema<'a>,
     sel: &'r Selected,
     node_sym: &'r [Option<SymId>],
     /// The file's comment stream, for resolving attachment ranges.
@@ -403,10 +447,13 @@ impl Pruner<'_, '_> {
         let mut deleted_any = false;
         for item in &e.body.items {
             if let EnumItem::Value(v) = item
-                && !self.kept_node(v.meta.id)
+                && let Some(id) = self.node_sym[v.meta.id.index()]
+                && !self.sel.is_kept(id)
             {
                 self.delete_meta(&v.meta);
-                self.reserved.push(v.number_val);
+                if let Some(n) = reserved_number(self.sema, self.sel, id) {
+                    self.reserved.push(n);
+                }
                 deleted_any = true;
             }
         }
@@ -421,30 +468,6 @@ impl Pruner<'_, '_> {
                     self.delete_meta(&o.meta);
                 }
             }
-        }
-        if self.reserved.len() > base {
-            // Enum aliases (`allow_alias`) share numbers: reserving a
-            // number still used by a surviving value would make the output
-            // illegal, and two dropped aliases must reserve their shared
-            // number once. Keep a dropped number only if it is neither a
-            // duplicate nor alive on a kept value.
-            self.reserved[base..].sort_unstable();
-            let mut w = base;
-            for i in base..self.reserved.len() {
-                let nv = self.reserved[i];
-                if w > base && self.reserved[w - 1] == nv {
-                    continue;
-                }
-                let alive = e.body.items.iter().any(|it| {
-                    matches!(it, EnumItem::Value(v)
-                        if v.number_val == nv && self.kept_node(v.meta.id))
-                });
-                if !alive {
-                    self.reserved[w] = nv;
-                    w += 1;
-                }
-            }
-            self.reserved.truncate(w);
         }
         self.insert_reserved(&e.meta, base);
     }
@@ -493,7 +516,9 @@ impl Pruner<'_, '_> {
         // no per-number strings or join.
         let mut text = String::with_capacity(16 + (self.reserved.len() - base) * 8);
         text.push_str("\nreserved ");
-        for (i, n) in self.reserved[base..].iter().enumerate() {
+        // Dropped enum aliases can share a number.
+        for (i, group) in self.reserved[base..].chunk_by(|a, b| a == b).enumerate() {
+            let n = group[0];
             if i > 0 {
                 text.push_str(", ");
             }
